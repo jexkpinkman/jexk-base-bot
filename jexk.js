@@ -14,7 +14,7 @@ const util = require("util");
 const { spawn, exec, execSync } = require('child_process');
 
 const {
-default: baileys, proto, generateWAMessage, generateWAMessageFromContent, getContentType, prepareWAMessageMedia
+default: baileys, proto, generateWAMessage, generateWAMessageFromContent, getContentType, prepareWAMessageMedia, downloadContentFromMessage
 } = require("@whiskeysockets/baileys");
 
 module.exports = sock = async (sock, m, chatUpdate, store) => {
@@ -248,6 +248,7 @@ const anu = `
 │  • ${prefix}delowner  
 │  • ${prefix}addprem
 │  • ${prefix}delprem  
+│  • ${prefix}hd — HD foto/video
 │  • ${prefix}public  
 │  • ${prefix}self
 ╰━━━━━━━━━━━━
@@ -474,6 +475,59 @@ jika kamu menginginkan base script ini silahkan klik tombol di bawah ini
     } catch (e) {
         console.log(e);
         reply(`❌ Gagal kirim pesan: ${e.message}`);
+    }
+}
+break
+
+
+//=============={ case Wink HD }==============//
+case 'hd':
+case 'wink': {
+    // Wink HD (vesdk.meitu.com) - enhance foto/video yg di-reply, level 1-4 (default 1)
+    const isImg = /image/.test(mime);
+    const isVid = /video/.test(mime);
+    if (!isImg && !isVid) return reply(`❌ Reply foto/video dulu!\nContoh: reply media nya dengan *${prefix}hd* atau *${prefix}hd 2*`)
+    let level = parseInt(args[0]) || 1;
+    if (level < 1 || level > 4) return reply(`❌ Level harus 1-4\nContoh: ${prefix}hd 2`)
+    if (isVid && qmsg.seconds && qmsg.seconds > 90) return reply(`❌ Video kepanjangan, maks 90 detik biar nggak kelamaan processing`)
+    global.winkHdBusy = global.winkHdBusy || 0;
+    if (global.winkHdBusy >= 2) return reply(`⏳ Server lagi sibuk, coba lagi bentar lagi yaa`)
+    let renderHd;
+    try { ({ render: renderHd } = require('wink-hd')); } catch (e) { return reply(`❌ Fitur HD belum terinstall, jalankan dulu: npm install`); }
+    const os = require('os'), path = require('path'), crypto = require('crypto');
+    const id = Date.now() + crypto.randomBytes(3).toString('hex');
+    const ext = isImg ? (mime.includes('png') ? 'png' : 'jpg') : 'mp4';
+    const inFile = path.join(os.tmpdir(), `winkhd-in-${id}.${ext}`);
+    const outFile = path.join(os.tmpdir(), `winkhd-out-${id}.${ext}`);
+    global.winkHdBusy++;
+    try {
+        const stream = await downloadContentFromMessage(qmsg, isImg ? 'image' : 'video');
+        const chunks = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        const buffer = Buffer.concat(chunks);
+        if (!buffer.length) return reply(`❌ Gagal download media nya`)
+        if (buffer.length > (isVid ? 50 : 20) * 1024 * 1024) return reply(`❌ File kegedean! maks ${isVid ? 50 : 20}MB`)
+        fs.writeFileSync(inFile, buffer);
+        await reply(`⏳ *Processing HD level ${level}...*\nJangan spam ya, foto/video bisa beberapa menit`);
+        let throttled = false;
+        await renderHd(inFile, {
+            video: isVid,
+            operations: [{ kind: 'quality', level }],
+            output: { download: true, file: outFile },
+            poll_ms: isVid ? 5000 : 4000,
+            onProgress: (p) => { if (p?.phase === 'delivery-retry' && !throttled) { throttled = true; reply(`⏳ Server Wink lagi rame, bot nyoba lagi otomatis...`); } }
+        });
+        if (!fs.existsSync(outFile)) return reply(`❌ Hasil HD nggak ketemu, coba lagi nanti yaa`);
+        const hasil = fs.readFileSync(outFile);
+        if (isImg) await sock.sendMessage(from, { image: hasil, caption: `✅ *HD level ${level} selesai*\nPowered by Wink HD (vesdk.meitu.com)` }, { quoted: m });
+        else await sock.sendMessage(from, { video: hasil, mimetype: 'video/mp4', caption: `✅ *HD level ${level} selesai*\nPowered by Wink HD (vesdk.meitu.com)` }, { quoted: m });
+    } catch (e) {
+        console.log(e);
+        reply(`❌ Gagal HD: ${String(e.message || e).slice(0, 200)}`)
+    } finally {
+        global.winkHdBusy--;
+        try { fs.unlinkSync(inFile) } catch {}
+        try { fs.unlinkSync(outFile) } catch {}
     }
 }
 break

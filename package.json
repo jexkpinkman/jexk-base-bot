@@ -35,6 +35,7 @@
         "fflate": "^0.8.2",
         "moment-timezone": "^0.5.34",
         "pino": "^8.17.2",
-        "util": "^0.12.4"
+        "util": "^0.12.4",
+        "wink-hd": "github:ValdazGT/wink-hd#3674c2a775e13131f63549b59500e90f508db491"
     }
 }
